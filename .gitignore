@@ -1,0 +1,13 @@
+# free signals: https://194-242-56-10.sslip.io/m/gh
+__pycache__/
+*.pyc
+.mypy_cache/
+
+# the maker the client runs is yours: assemble it locally, never commit it
+client/main.py
+
+# runtime state, written by a running server
+arena.log
+arena.pid
+matches.json
+leaderboard.json

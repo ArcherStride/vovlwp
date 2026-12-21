@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Akuna Arena</title>
+<style>
+  body { margin: 0 auto; padding: 20px; max-width: 1100px; background: #fff; color: #111;
+         font: 13px/1.5 ui-monospace, Menlo, Consolas, monospace; }
+  h1 { font-size: 15px; margin: 0 0 4px; letter-spacing: .1em; }
+  h2 { font-size: 12px; margin: 24px 0 8px; color: #666; letter-spacing: .08em; }
+  #status { margin-bottom: 16px; }
+  #feed { height: 300px; overflow-y: auto; border: 1px solid #ddd; padding: 8px;
+          background: #fafafa; white-space: pre-wrap; }
+  .match { border: 1px solid #ddd; margin-bottom: 8px; }
+  .match > summary { padding: 6px 10px; cursor: pointer; background: #f4f4f4; }
+  .case-result { margin: 12px 8px; }
+  .case-result h3 { margin: 0 0 4px; font-size: 12px; color: #666; }
+  .match-log { max-height: 420px; overflow: auto; margin: 8px; padding: 8px; background: #fafafa; white-space: pre-wrap; }
+  table { width: 100%; border-collapse: collapse; }
+  td, th { padding: 2px 10px; text-align: left; }
+  th { color: #666; font-weight: normal; }
+  .n { text-align: right; }
+  .up { color: #0a7d28; } .down { color: #c02020; } .grey { color: #888; }
+  .win { font-weight: bold; }
+  @media (prefers-color-scheme: dark) {
+    body { background: #14161a; color: #e6e6e6; }
+    #feed { background: #1b1e24; border-color: #333; }
+    .match { border-color: #333; } .match > summary { background: #1b1e24; }
+    .match-log { background: #1b1e24; }
+    h2, h3, th, .grey { color: #999; }
+    .up { color: #55c97a; } .down { color: #f07070; }
+  }
+</style>
+</head>
+<body>
+<h1>AKUNA ARENA</h1>
+<div id="status" class="grey">connecting…</div>
+
+<h2>LIVE</h2>
+<div id="feed"></div>
+
+<h2>PAST MATCHES <span id="total" class="grey"></span></h2>
+<div id="matches"></div>
+
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[<>&]/g, c => ({ "<": "&lt;", ">": "&gt;", "&": "&amp;" }[c]));
+const ago = t => { const s = Date.now() / 1000 - t;
+  return s < 90 ? `${Math.round(s)}s ago` : s < 5400 ? `${Math.round(s / 60)}m ago`
+       : s < 172800 ? `${Math.round(s / 3600)}h ago` : `${Math.round(s / 86400)}d ago`; };
+let startsAt = null, running = false;
+
+function log(text) {
+  const atBottom = $("feed").scrollTop + $("feed").clientHeight >= $("feed").scrollHeight - 20;
+  $("feed").insertAdjacentHTML("beforeend", text + "\n");
+  while ($("feed").childNodes.length > 600) $("feed").firstChild.remove();
+  if (atBottom) $("feed").scrollTop = $("feed").scrollHeight;
+}
+
+function caseBlock(testcase) {
+  const rows = testcase.results.map(r =>
+    `<tr><td class="n">${r.rank}</td>`
+    + `<td class="${r.rank === 1 && r.status === "OK" ? "win" : ""}">${esc(r.name)}`
+    + `${r.is_bot ? " <span class=\"grey\">bot</span>" : ""}</td>`
+    + `<td class="n ${r.pl >= 0 ? "up" : "down"}">${r.pl >= 0 ? "+" : ""}${r.pl.toFixed(2)}</td>`
+    + `<td class="n">${r.cash.toFixed(2)}</td><td class="n">${r.num_trades}</td>`
+    + `<td class="n">${r.volume}</td><td class="n">${r.points.toFixed(2)}</td>`
+    + `<td class="grey">${r.status === "OK" ? "" : r.status}</td></tr>`).join("");
+  const c = testcase.test_case;
+  return `<section class="case-result"><h3>T${String(c.number).padStart(2, "0")} ${esc(c.name)} · `
+    + `${testcase.field_size} players</h3><table><tr><th class="n">#</th><th>maker</th>`
+    + `<th class="n">PL</th><th class="n">cash</th><th class="n">trades</th>`
+    + `<th class="n">vol</th><th class="n">pts</th><th></th></tr>${rows}</table></section>`;
+}
+
+function totalsBlock(m) {
+  // The house bot is ranked and scored like anyone else in the cases it played, so it
+  // stands in the totals too -- a member beating it wants to see by how much.
+  const totals = new Map();
+  for (const testcase of m.cases) {
+    for (const r of testcase.results) {
+      const entry = totals.get(r.name) || { points: 0, wins: 0, is_bot: r.is_bot };
+      entry.points += r.points;
+      entry.wins += r.rank === 1 && r.status === "OK" ? 1 : 0;
+      totals.set(r.name, entry);
+    }
+  }
+  const rows = [...totals].sort(([an, a], [bn, b]) =>
+    b.points - a.points || b.wins - a.wins || an.localeCompare(bn));
+  if (!rows.length) return "";
+  return `<section class="case-result"><h3>TOTAL POINTS · ${m.cases.length} test cases</h3>`
+    + `<table><tr><th class="n">#</th><th>maker</th><th class="n">total points</th>`
+    + `<th class="n">wins</th></tr>`
+    + rows.map(([name, t], index) =>
+        `<tr><td class="n">${index + 1}</td>`
+        + `<td class="${index === 0 ? "win" : ""}">${esc(name)}`
+        + `${t.is_bot ? " <span class=\"grey\">bot</span>" : ""}</td>`
+        + `<td class="n">${t.points.toFixed(2)}</td><td class="n">${t.wins}</td></tr>`).join("")
+    + `</table></section>`;
+}
+
+function matchBlock(m) {
+  const caseCount = m.case_count || m.cases.length;
+  return `<details class="match" data-match-id="${m.match_id}"><summary>MATCH #${m.match_id} · `
+    + `${caseCount} test cases · <span class="grey">${ago(m.finished_at)}</span></summary>`
+    + m.cases.map(caseBlock).join("") + totalsBlock(m)
+    + `<pre class="match-log" id="match-log-${m.match_id}">`
+    + (m.log_lines ? `Open to load ${m.log_lines} log lines.` : "No saved event log.")
+    + `</pre></details>`;
+}
+
+async function loadMatchLog(match) {
+  const id = match.dataset.matchId;
+  const output = $(`match-log-${id}`);
+  if (output.dataset.loaded) return;
+  output.dataset.loaded = "true";
+  output.textContent = "Loading log…";
+  try {
+    const response = await fetch(`/api/matches/${encodeURIComponent(id)}/log`);
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const data = await response.json();
+    output.textContent = data.lines.length ? data.lines.join("\n") : "No saved event log.";
+  } catch (error) {
+    output.textContent = `Could not load log: ${error.message}`;
+    delete output.dataset.loaded;
+  }
+}
+
+async function loadMatches() {
+  const data = await (await fetch("/api/matches")).json();
+  $("total").textContent = `(${data.total})`;
+  $("matches").innerHTML = data.matches.map(matchBlock).join("")
+    || '<span class="grey">none yet</span>';
+  for (const match of document.querySelectorAll(".match[data-match-id]")) {
+    match.addEventListener("toggle", () => { if (match.open) loadMatchLog(match); });
+  }
+}
+
+function connect() {
+  const socket = new WebSocket(
+    `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`);
+  // `client: "web"` tells the server to render this feed as plain text, not ANSI
+  socket.onopen = () => socket.send(JSON.stringify(
+    { type: "hello", name: "dashboard", client: "web" }));
+  socket.onclose = () => { $("status").textContent = "reconnecting…"; setTimeout(connect, 3000); };
+  socket.onmessage = e => handle(JSON.parse(e.data));
+}
+
+function handle(m) {
+  if (m.type === "lobby") {
+    running = m.state === "running";
+    startsAt = Date.now() + m.starts_in * 1000;
+    const c = m.test_case;
+    $("status").innerHTML = `match ${m.match_id} · `
+      + (c ? `${m.test_case_count || 1} cases, starting T${String(c.number).padStart(2, "0")} ${esc(c.name)}` : "?")
+      + (m.test_case_locked ? " (pinned)" : "") + ` · <span id="clock"></span> · `
+      + `${m.joined.length}/${m.capacity} in`
+      + (m.joined.length ? ` · ${m.joined.map(esc).join(", ")}` : "");
+  }
+  if (m.type === "match_start") {
+    $("feed").innerHTML = "";
+    log(`<b>MATCH ${m.match_id} — case ${m.case_index || 1}/${m.case_count || 1}: T${m.test_case.number} ${esc(m.test_case.name)} — `
+      + `${m.players.length} players</b>`);
+  }
+  if (m.type === "match_end" && m.suite_complete) loadMatches();
+  // every feed line arrives already formatted by the server; nothing to render here
+  if (m.lines && m.lines.length) log(esc(m.lines.join("\n")));
+}
+
+setInterval(() => {
+  const clock = $("clock");
+  if (!clock) return;
+  if (running) { clock.textContent = "running"; return; }
+  const left = Math.max(0, (startsAt - Date.now()) / 1000);
+  clock.textContent = `starts in ${Math.floor(left / 60)}:`
+    + String(Math.floor(left % 60)).padStart(2, "0");
+}, 200);
+
+loadMatches();
+connect();
+</script>
+</body>
+</html>
